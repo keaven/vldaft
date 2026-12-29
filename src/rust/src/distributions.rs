@@ -107,26 +107,10 @@ pub fn normal_dist(event: i32, u: f64, f: &mut [f64; 3]) -> Result<(), i32> {
     }
     let u_adj = if event < 0 { -u } else { u };
 
-    if u_adj < -8.0 {
-        f[0] = 0.0;
-        f[1] = 0.0;
-        f[2] = 0.0;
-        return Ok(());
-    } else if u_adj < 0.0 {
-        let phi_val = pnorm_cdf(u_adj);
-        let phi = dnorm_pdf(u_adj);
-        f[0] = log(phi_val);
-        f[1] = -phi / phi_val;
-        f[2] = -f[1] * (u_adj + f[1]);
-        if event < 0 { f[1] = -f[1]; }
-    } else {
-        let log_surv = log_pnorm_upper(u_adj);
-        let phi = dnorm_pdf(u_adj);
-        f[0] = log_surv;
-        f[1] = -phi / exp(log_surv);
-        f[2] = -f[1] * (u_adj + f[1]);
-        if event < 0 { f[1] = -f[1]; }
-    }
+    f[0] = log_pnorm_upper(u_adj);
+    f[1] = -exp(log_dnorm(u_adj) - f[0]);
+    f[2] = -f[1] * (u_adj + f[1]);
+    if event < 0 { f[1] = -f[1]; }
     Ok(())
 }
 
@@ -135,19 +119,19 @@ pub fn cauchy_dist(event: i32, x: f64, f: &mut [f64; 3]) -> Result<(), i32> {
     let x2 = x * x;
     let odopx2 = 1.0 / (1.0 + x2);
     if event == 1 {
-        f[0] = -1.144729886 + log(odopx2);
+        f[0] = -std::f64::consts::PI.ln() + log(odopx2);
         f[1] = -2.0 * x * odopx2;
         f[2] = (4.0 * x2 * odopx2 - 2.0) * odopx2;
         return Ok(());
     }
     let x_adj = if event < 0 { -x } else { x };
-    let t = 0.5 + atan(-x_adj) * 0.318309886;
+    let t = 0.5 + atan(-x_adj) * std::f64::consts::FRAC_1_PI;
     if t <= 0.0 {
         return Err(-1);
     }
     let odopx2_adj = 1.0 / (1.0 + x_adj * x_adj);
     f[0] = log(t);
-    f[1] = -odopx2_adj * 0.318309886 / t;
+    f[1] = -odopx2_adj * std::f64::consts::FRAC_1_PI / t;
     f[2] = f[1] * (-x_adj * 2.0 * odopx2_adj - f[1]);
     if event < 0 {
         f[1] = -f[1];
@@ -157,31 +141,23 @@ pub fn cauchy_dist(event: i32, x: f64, f: &mut [f64; 3]) -> Result<(), i32> {
 
 // ---- Helper functions for normal distribution ----
 
-/// Standard normal PDF
-fn dnorm_pdf(x: f64) -> f64 {
-    const INV_SQRT_2PI: f64 = 0.3989422804014327;
-    INV_SQRT_2PI * exp(-0.5 * x * x)
-}
-
 /// log of standard normal PDF
 fn log_dnorm(x: f64) -> f64 {
     const LOG_INV_SQRT_2PI: f64 = -0.9189385332046727;
     LOG_INV_SQRT_2PI - 0.5 * x * x
 }
 
-/// Standard normal CDF, P(Z <= x).
-/// Uses libm::erfc to match the precision of R's `pnorm`.
-pub fn pnorm_cdf(x: f64) -> f64 {
-    0.5 * erfc(-x / std::f64::consts::SQRT_2)
-}
-
 /// log P(Z > x) -- numerically stable for large positive x.
 fn log_pnorm_upper(x: f64) -> f64 {
-    if x < 6.0 {
+    if x < 0.0 {
+        (-0.5 * erfc(-x / std::f64::consts::SQRT_2)).ln_1p()
+    } else if x < 37.0 {
         log(0.5 * erfc(x / std::f64::consts::SQRT_2))
     } else {
-        // Mills-ratio asymptotic, accurate to ~1e-15 for x >= 6.
-        log_dnorm(x) - log(x) + log(1.0 - 1.0 / (x * x))
+        // Mills ratio beyond the normal floating-point range of erfc.
+        let z = 1.0 / (x * x);
+        let correction = z * (-1.0 + z * (3.0 + z * (-15.0 + z * (105.0 - 945.0 * z))));
+        log_dnorm(x) - log(x) + correction.ln_1p()
     }
 }
 
@@ -216,7 +192,8 @@ fn gamma_series(a: f64, x: f64) -> f64 {
 
 /// Regularized upper incomplete gamma by continued fraction (Lentz)
 fn gamma_cf(a: f64, x: f64) -> f64 {
-    let mut c = 1e-30_f64;
+    // The first Lentz numerator update divides by c: start at 1/tiny.
+    let mut c = 1e30_f64;
     let b0 = x + 1.0 - a;
     let mut d = 1.0 / b0;
     let mut f = d;

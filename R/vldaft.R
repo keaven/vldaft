@@ -10,6 +10,8 @@
 #'   Left of \code{|} specifies location (mu) covariates, right specifies
 #'   scale (gamma) covariates. If no \code{|} is present, all covariates
 #'   enter the location model and the scale has an intercept only.
+#'   A third block specifies the cure logit, for example
+#'   \code{Surv(time, status) ~ age | 1 | treatment}.
 #' @param data A data frame.
 #' @param dist Character: error distribution. One of \code{"weibull"}
 #'   (default), \code{"logistic"}, \code{"normal"}, \code{"cauchy"},
@@ -20,17 +22,18 @@
 #' @param theta_vars A one-sided formula naming the location covariates that
 #'   form \eqn{\mu^*} (the \eqn{\mu} that feeds into the theta polynomial
 #'   for \eqn{\sigma}). Default \code{NULL} means all location covariates.
-#' @param nu Numeric, shape parameter for the gamma distribution (only used
-#'   when \code{dist = "gamma"}).
+#' @param nu Numeric log shape for \code{dist = "gamma"}. The error is
+#'   the log of a unit-rate gamma variable with shape \code{exp(nu)}.
 #' @param cure Logical; if \code{TRUE}, fit the Poisson-mixture cure-model
 #'   extension with an additional cure-fraction regression block. When the
 #'   formula contains a third \code{|}-separated block, \code{cure = TRUE}
-#'   is implied.
+#'   is implied. With no third block, \code{cure = TRUE} fits a common
+#'   cure probability.
 #' @param init Numeric vector of initial parameter values, or \code{NULL}
-#'   for zeros.
+#'   for automatic initialization.
 #' @param control A list of control parameters: \code{acc} (convergence
-#'   tolerance, default \code{1e-4}), \code{maxiter} (max Newton-Raphson
-#'   iterations, default 50), \code{maxhalv} (max step halvings, default 20).
+#'   tolerance, default \code{1e-4}), \code{maxiter} (maximum iterations,
+#'   default 50), \code{maxhalv} (Newton-Raphson only, default 20).
 #' @param adjust Logical; center covariates (default \code{TRUE}). Centering
 #'   does not change location coefficients but does shift the interpretation
 #'   of \eqn{\mu^*} used by the theta polynomial. The fitted object stores the
@@ -38,6 +41,8 @@
 #'   covariate scale, and reuses the original training centering inside
 #'   \code{predict()}.
 #' @param backend Character, \code{"c"} (default) or \code{"rust"}.
+#'   Both support ordinary AFT and Poisson-mixture cure fits for all five
+#'   distributions, including interval censoring and delayed entry.
 #'
 #' @details
 #' The model assumes
@@ -48,27 +53,44 @@
 #' where \eqn{\mu^{*} = \mu - \bar{\mu}}{mu* = mu - mean(mu)} is the centered
 #' location. Setting \eqn{\theta = 0}{theta = 0} recovers the standard linear
 #' location AFT model (proportional hazards under the Weibull error). The
-#' estimator is Newton-Raphson with modified Cholesky safeguards.
+#' non-cure estimator uses Newton-Raphson with modified Cholesky safeguards.
+#'
+#' For a cure fit, let \eqn{S_0(t)} denote the AFT survival function and
+#' \eqn{p} the cure probability, modeled with a logit link. The fitted
+#' survival function is
+#' \deqn{S(t) = \exp\{-\tau (1 - S_0(t))\}, \qquad \tau = -\log(p).}
+#' The selected back end evaluates the time-scale log-likelihood and analytic
+#' score. Both use \code{stats::optim()} with BFGS and a numerical Hessian
+#' from \code{stats::optimHess()} for standard errors.
 #'
 #' Coefficient names are prefixed to mark their role:
 #' \itemize{
 #'   \item \code{gamma:} -- scale (dispersion) regression coefficients
 #'   \item \code{eta:} -- location regression coefficients
+#'   \item \code{cure:} -- cure logit regression coefficients, if fitted
 #'   \item \code{theta1}, \code{theta2}, ... -- polynomial coupling terms
 #' }
 #'
-#' The returned log-likelihood is on the log-time scale (no Jacobian). To
+#' The non-cure log-likelihood is on the log-time scale (no Jacobian). To
 #' compare with \code{survival::survreg}, subtract
 #' \eqn{\sum_i d_i \log(t_i)}{sum_i d_i log(t_i)}; \code{logLik()} exposes this
-#' via its \code{jacobian} argument.
+#' via its \code{jacobian} argument. Cure fits already include this term.
 #'
 #' The compiled back end has a compile-time cap of \code{MAXCOV = 30}
-#' parameters (scale + location + theta). The R wrapper checks this before
-#' dispatching. The C and Rust back ends support right, left, counting-process,
-#' and interval-censored responses. Cure-model fits use BFGS with a numerical
-#' Hessian around the compiled cure likelihood/score evaluator.
+#' parameters (scale + location + cure + theta).
 #'
-#' @return An object of class \code{"vldaft"}.
+#' @return An object of class \code{"vldaft"} including \code{backend},
+#'   \code{converged}, coefficients and their covariance matrix. Cure fits
+#'   also report \code{optim_convergence}, \code{optim_message} and
+#'   \code{hessian_method}.
+#'
+#' @examples
+#' deaths <- survival::colon[survival::colon$etype == 2, ]
+#' fit <- vldaft(survival::Surv(time, status) ~ rx | 1 | rx,
+#'               data = deaths, backend = "rust",
+#'               control = list(maxiter = 200L, acc = 1e-8))
+#' fit$converged
+#' predict(fit, newdata = unique(deaths["rx"]), type = "cure")
 #'
 #' @references
 #' Anderson, K.M. (1991). A nonproportional hazards Weibull accelerated failure
@@ -180,11 +202,6 @@ vldaft <- function(formula, data,
     stop("Interval-censored upper bounds must be finite and greater than lower bounds",
          call. = FALSE)
 
-  if (cure && backend != "c") {
-    stop("Cure-model fitting is currently implemented only for backend = 'c'",
-         call. = FALSE)
-  }
-
   loc_names <- colnames(loc_mm)
   nloc <- ncol(loc_mm)
   nsc <- ncol(scale_mm)
@@ -254,7 +271,6 @@ vldaft <- function(formula, data,
   ctrl <- list(acc = 1e-4, maxiter = 50L, maxhalv = 20L)
   ctrl[names(control)] <- control
 
-  backend_used <- backend
   if (cure) {
     fit <- .fit_vldaft_cure(
       data_matrix = data_matrix,
@@ -268,7 +284,8 @@ vldaft <- function(formula, data,
       cure_cols = cure_cols,
       theta = theta,
       mlo1_val = mlo1_val,
-      dist = dist,
+      dist_code = dist_code,
+      backend = backend,
       base_nu = nu,
       init = init,
       control = ctrl
@@ -388,7 +405,7 @@ vldaft <- function(formula, data,
     adjust       = isTRUE(adjust),
     formula      = formula,
     call         = cl,
-    backend      = backend_used,
+    backend      = backend,
     scale_names  = colnames(scale_mm),
     scale_means  = scale_means,
     loc_names    = colnames(loc_mm),
@@ -537,20 +554,14 @@ parse_vldaft_formula <- function(formula, data) {
   list(coefficients = coef_raw, vcov = vcov_raw)
 }
 
-.vldaft_cure_dist_code <- function(dist) {
-  switch(dist,
-         weibull = 1L, logistic = 2L, normal = 3L, cauchy = 4L, gamma = 5L,
-         stop("Unsupported cure-model distribution: ", dist, call. = FALSE))
-}
-
 .fit_vldaft_cure <- function(data_matrix, time_col, event_col, time2_col, start_col_idx,
                              t0_col_idx, loc_cols, scale_cols, cure_cols,
-                             theta, mlo1_val, dist, base_nu, init, control) {
+                             theta, mlo1_val, dist_code, backend, base_nu, init, control) {
   nobs <- nrow(data_matrix)
   nloc <- length(loc_cols)
   nsc <- length(scale_cols)
   ncu <- length(cure_cols)
-  dist_code <- .vldaft_cure_dist_code(dist)
+  evaluator <- if (backend == "rust") wrap__vldaft_cure_eval_rust else vldaft_cure_eval
 
   if (is.null(init)) {
     logt <- log(data_matrix[, time_col + 1L])
@@ -577,11 +588,11 @@ parse_vldaft_formula <- function(formula, data) {
   cache$par <- NULL
   cache$val <- NULL
   evaluate <- function(par) {
-    if (!is.null(cache$par) && isTRUE(all.equal(par, cache$par, tolerance = 0))) {
+    if (identical(par, cache$par)) {
       return(cache$val)
     }
     val <- .Call(
-      "vldaft_cure_eval",
+      evaluator,
       data_matrix,
       as.integer(time_col),
       as.integer(event_col),
@@ -598,6 +609,8 @@ parse_vldaft_formula <- function(formula, data) {
       as.double(par),
       0L
     )
+    if (!is.finite(val$loglik) || any(!is.finite(val$gradient)))
+      stop("Non-finite cure log-likelihood or score", call. = FALSE)
     cache$par <- par
     cache$val <- val
     val
@@ -621,6 +634,8 @@ parse_vldaft_formula <- function(formula, data) {
     -val$gradient
   }
 
+  # Penalize out-of-range BFGS trial steps, never the initial or reported fit.
+  init_eval <- evaluate(init)
   opt <- stats::optim(
     par = init,
     fn = objective,
@@ -629,8 +644,7 @@ parse_vldaft_formula <- function(formula, data) {
     control = list(reltol = control$acc, maxit = control$maxiter)
   )
 
-  final_eval <- safe_evaluate(opt$par)
-  init_eval <- safe_evaluate(init)
+  final_eval <- evaluate(opt$par)
   hess <- stats::optimHess(opt$par, fn = objective, gr = gradient)
   vcov <- tryCatch(solve(hess), error = function(e) {
     warning("Unable to invert cure-model Hessian at solution", call. = FALSE)

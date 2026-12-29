@@ -114,16 +114,15 @@ vcov.vldaft <- function(object, ...) object$vcov
 
 
 #' @rdname vldaft-methods
-#' @param jacobian Logical (default \code{FALSE}). The C engine returns the
-#'   log-likelihood on the standardized residual scale -- it does not include
-#'   the \eqn{-\log t_i} Jacobian term that arises when changing variables
-#'   from log-time to time. Set \code{jacobian = TRUE} to subtract
-#'   \eqn{\sum_i d_i \log t_i}{sum(d * log(t))} so the returned value matches
-#'   the time-scale convention used by \code{survival::survreg}.
+#' @param jacobian Logical (default \code{FALSE}). For ordinary AFT fits,
+#'   set \code{jacobian = TRUE} to subtract
+#'   \eqn{\sum_i d_i \log t_i}{sum(d * log(t))} from the log-time
+#'   log-likelihood to match \code{survival::survreg}. Cure fits already
+#'   use the time scale, so this argument has no effect on them.
 #' @export
 logLik.vldaft <- function(object, jacobian = FALSE, ...) {
   ll <- object$loglik
-  if (isTRUE(jacobian)) {
+  if (isTRUE(jacobian) && !isTRUE(object$cure)) {
     d_raw <- object$status
     t <- object$time
     if (is.null(d_raw) || is.null(t))
@@ -247,10 +246,7 @@ predict.vldaft <- function(object, newdata,
     logistic = log(p / (1 - p)),
     normal   = stats::qnorm(p),
     cauchy   = stats::qcauchy(p),
-    gamma    = {
-      enu <- exp(nu)
-      (log(stats::qgamma(p, shape = enu, scale = 1)) - nu) / enu
-    },
+    gamma    = log(stats::qgamma(p, shape = exp(nu), scale = 1)),
     stop("Unsupported distribution: ", dist))
 }
 
@@ -261,10 +257,7 @@ predict.vldaft <- function(object, newdata,
     logistic = 1 - stats::plogis(w),
     normal   = stats::pnorm(w, lower.tail = FALSE),
     cauchy   = stats::pcauchy(w, lower.tail = FALSE),
-    gamma    = {
-      enu <- exp(nu)
-      stats::pgamma(exp(enu * w + nu), shape = enu, scale = 1,
-                    lower.tail = FALSE)
-    },
+    gamma    = stats::pgamma(exp(w), shape = exp(nu), scale = 1,
+                             lower.tail = FALSE),
     stop("Unsupported distribution: ", dist))
 }

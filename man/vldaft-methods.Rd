@@ -38,12 +38,11 @@
 
 \item{...}{Additional arguments (mostly ignored; see specific methods).}
 
-\item{jacobian}{Logical (default \code{FALSE}). The C engine returns the
-log-likelihood on the standardized residual scale -- it does not include
-the \eqn{-\log t_i} Jacobian term that arises when changing variables
-from log-time to time. Set \code{jacobian = TRUE} to subtract
-\eqn{\sum_i d_i \log t_i}{sum(d * log(t))} so the returned value matches
-the time-scale convention used by \code{survival::survreg}.}
+\item{jacobian}{Logical (default \code{FALSE}). For ordinary AFT fits,
+set \code{jacobian = TRUE} to subtract
+\eqn{\sum_i d_i \log t_i}{sum(d * log(t))} from the log-time
+log-likelihood to match \code{survival::survreg}. Cure fits already
+use the time scale, so this argument has no effect on them.}
 
 \item{newdata}{Data frame containing the covariates needed for prediction.
 This argument is required.}

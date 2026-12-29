@@ -2,12 +2,48 @@
 
 use extendr_api::prelude::*;
 
+mod cure;
 mod distributions;
 mod matrix;
 mod model;
 mod newton_raphson;
 
 use model::{Distribution, ModelState};
+
+const MAXCOV: usize = 30; // Match rj8def.h.
+
+/// Mirror the C evaluator. R owns the centered design, BFGS and optimHess.
+#[extendr]
+fn vldaft_cure_eval_rust(
+    data: RMatrix<f64>,
+    time_col: i32,
+    event_col: i32,
+    time2_col: i32,
+    start_col: i32,
+    t0_col: i32,
+    loc_cols: &[i32],
+    scale_cols: &[i32],
+    cure_cols: &[i32],
+    theta: i32,
+    mlo1: i32,
+    dist: i32,
+    base_nu: f64,
+    par: &[f64],
+    fixed_sigma: i32,
+) -> List {
+    let result = Distribution::from_code(dist, base_nu).and_then(|distribution| {
+        let model = cure::CureModel {
+            time_col, event_col, time2_col, start_col, t0_col,
+            loc_cols, scale_cols: if fixed_sigma != 0 { &[] } else { scale_cols },
+            cure_cols, theta, mlo1, distribution,
+        };
+        model.evaluate(data.data(), data.nrows(), data.ncols(), par)
+    });
+    // Release the matrix before reporting a failed trial step back to R.
+    drop(data);
+    let (loglik, gradient) = extendr_api::unwrap_or_throw(result);
+    list!(loglik = loglik, gradient = gradient)
+}
 
 /// Fit the AFT regression model (Rust backend).
 /// The interface mirrors the C `vldaft_fit` entry point one-for-one.
@@ -37,14 +73,7 @@ fn vldaft_fit_rust(
     let ncol = data.ncols();
     let rdata = data.as_real_slice().unwrap();
 
-    let distribution = match dist {
-        1 => Distribution::Weibull,
-        2 => Distribution::Logistic,
-        3 => Distribution::Normal,
-        4 => Distribution::Cauchy,
-        5 => Distribution::Gamma { _nu: nu, enu: nu.exp() },
-        _ => panic!("Unknown distribution: {}", dist),
-    };
+    let distribution = extendr_api::unwrap_or_throw(Distribution::from_code(dist, nu));
 
     let ev_vals: Vec<i32> = event_vals.iter().map(|v| v.inner()).collect();
     let loc_c:   Vec<i32> = loc_cols.iter().map(|v| v.inner()).collect();
@@ -62,7 +91,7 @@ fn vldaft_fit_rust(
     );
 
     let npar = state.npar;
-    if npar > 30 {
+    if npar > MAXCOV {
         panic!(
             "vldaft (rust backend): too many parameters ({} > 30). \
              Reduce the model or rebuild with a larger compile-time cap.",
@@ -70,8 +99,7 @@ fn vldaft_fit_rust(
         );
     }
 
-    // MAXCOV = 30 matches the C backend; keep the two in sync.
-    let maxcov = 30usize;
+    let maxcov = MAXCOV;
     let maxss  = maxcov * (maxcov + 1) / 2;
 
     let mut beta = vec![0.0f64; maxcov];
@@ -143,4 +171,5 @@ fn vldaft_fit_rust(
 extendr_module! {
     mod vldaft;
     fn vldaft_fit_rust;
+    fn vldaft_cure_eval_rust;
 }

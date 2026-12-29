@@ -1,3 +1,15 @@
+# vldaft (development version)
+
+* `vldaft()` now accepts `backend = "rust"` for Poisson-mixture cure
+  models with all five baselines, including interval censoring and
+  delayed entry. Both backends share BFGS and `optimHess()` in R.
+* Corrected normal survival below the location in both engines and
+  upper-tail gamma probabilities in Rust. Refit affected models before
+  using their results. Gamma predictions and R families now use the
+  compiled log-gamma error distribution with shape `exp(nu)`.
+* Cure fits already include the time-scale Jacobian. Setting
+  `jacobian = TRUE` no longer subtracts it twice.
+
 # vldaft 0.2.0
 
 ## Features

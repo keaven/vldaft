@@ -41,12 +41,10 @@ Cure_Exponential()
 \item{theta}{Integer, order of the theta polynomial linking
 \eqn{\log(\sigma)} to \eqn{\mu}. Default 0 (no coupling).}
 
-\item{nu}{Numeric, shape parameter for the gamma distribution
-(only used by \code{AFT_Gamma}; the parameterization mirrors
-the C/Rust engines, which treat \code{enu = exp(nu)} as the
-gamma shape). Default \code{1}.}
+\item{nu}{Numeric log shape for \code{AFT_Gamma}. The error is the log
+of a unit-rate gamma variable with shape \code{exp(nu)}. Default \code{1}.}
 
-\item{base_nu}{Numeric, baseline gamma-shape parameter used by
+\item{base_nu}{Numeric baseline log shape used by
 \code{Cure_Gamma()}. This is separate from the cure-fraction
 regression parameter \code{nu}. Default \code{1}.}
 }

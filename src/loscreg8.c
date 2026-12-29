@@ -118,27 +118,12 @@ int normal_dist(int event, double u, double *f)
     }
     else if (event < 0) u = -u;
 
-    if (u < -8.)
-    {   f[0] = 0.; f[1] = 0.; f[2] = 0.; return(0);
-    }
-    else if (u < 0.)
-    {   double Phi_val = pnorm(u, 0.0, 1.0, 1, 0); /* Phi(u) */
-        phi = dnorm(u, 0.0, 1.0, 0);
-        f[0] = log(Phi_val);
-        f[1] = -phi / Phi_val;
-        f[2] = -f[1] * (u + f[1]);
-        if (event < 0) f[1] = -f[1];
-        return(0);
-    }
-    else
-    {   double log_surv = pnorm(u, 0.0, 1.0, 0, 1); /* log(1 - Phi(u)) */
-        phi = dnorm(u, 0.0, 1.0, 0);
-        f[0] = log_surv;
-        f[1] = -phi / exp(log_surv);
-        f[2] = -f[1] * (u + f[1]);
-        if (event < 0) f[1] = -f[1];
-        return(0);
-    }
+    f[0] = pnorm(u, 0.0, 1.0, 0, 1);
+    phi = dnorm(u, 0.0, 1.0, 1);
+    f[1] = -exp(phi - f[0]);
+    f[2] = -f[1] * (u + f[1]);
+    if (event < 0) f[1] = -f[1];
+    return(0);
 }
 
 

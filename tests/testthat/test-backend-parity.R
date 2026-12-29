@@ -14,7 +14,7 @@ test_that("C and Rust back ends agree to ~ double precision", {
                tolerance = 1e-6)
 })
 
-test_that("Both back ends agree for all four log-time distributions (theta = 0)", {
+test_that("Both back ends agree for all five log-time distributions (theta = 0)", {
   d <- sim_aft_data()
   ## Tolerance budget reflects the upstream CDF implementation:
   ##   - Weibull / logistic: closed form, machine precision agreement.
@@ -28,7 +28,8 @@ test_that("Both back ends agree for all four log-time distributions (theta = 0)"
     weibull  = list(coef = 1e-6, loglik = 1e-7),
     logistic = list(coef = 1e-6, loglik = 1e-7),
     normal   = list(coef = 1e-3, loglik = 1e-2),
-    cauchy   = list(coef = 1e-3, loglik = 1e-2)
+    cauchy   = list(coef = 1e-3, loglik = 1e-2),
+    gamma    = list(coef = 1e-6, loglik = 1e-7)
   )
   for (dist in names(tol)) {
     f_c <- suppressWarnings(vldaft(
@@ -43,5 +44,17 @@ test_that("Both back ends agree for all four log-time distributions (theta = 0)"
     expect_equal(f_c$loglik, f_r$loglik,
                  tolerance = tol[[dist]]$loglik,
                  info = paste("distribution =", dist))
+  }
+})
+
+test_that("normal survival below and above the location agrees with survreg", {
+  d <- sim_aft_data()
+  form <- Surv(time, status) ~ x1 + x2
+  ref <- survreg(form, d, dist = "lognormal")
+  for (backend in c("c", "rust")) {
+    fit <- vldaft(form, d, dist = "normal", backend = backend)
+    expect_true(fit$converged)
+    expect_equal(as.numeric(logLik(fit, jacobian = TRUE)), as.numeric(logLik(ref)),
+                 tolerance = 1e-7)
   }
 })
