@@ -7,11 +7,9 @@
 #'
 #' @param theta Integer, order of the theta polynomial linking
 #'   \eqn{\log(\sigma)} to \eqn{\mu}. Default 0 (no coupling).
-#' @param nu Numeric, shape parameter for the gamma distribution
-#'   (only used by \code{AFT_Gamma}; the parameterization mirrors
-#'   the C/Rust engines, which treat \code{enu = exp(nu)} as the
-#'   gamma shape). Default \code{1}.
-#' @param base_nu Numeric, baseline gamma-shape parameter used by
+#' @param nu Numeric log shape for \code{AFT_Gamma}. The error is the log
+#'   of a unit-rate gamma variable with shape \code{exp(nu)}. Default \code{1}.
+#' @param base_nu Numeric baseline log shape used by
 #'   \code{Cure_Gamma()}. This is separate from the cure-fraction
 #'   regression parameter \code{nu}. Default \code{1}.
 #' @importFrom stats sd
@@ -387,13 +385,14 @@ Cure_Exponential <- function() {
     },
     gamma = {
       enu <- exp(dist_nu)
-      u <- exp(enu * w + dist_nu)
-      surv <- stats::pgamma(u, enu, 1, lower.tail = FALSE)
+      u <- exp(w)
+      logf <- enu * w - u - lgamma(enu)
+      logS <- stats::pgamma(u, enu, 1, lower.tail = FALSE, log.p = TRUE)
       list(
-        logf = dist_nu + enu * (dist_nu + w) - u - lgamma(enu),
-        logS = stats::pgamma(u, enu, 1, lower.tail = FALSE, log.p = TRUE),
-        dlogf = enu * (1 - u),
-        dlogS = -stats::dgamma(u, enu, 1) * enu * u / surv
+        logf = logf,
+        logS = logS,
+        dlogf = enu - u,
+        dlogS = -exp(logf - logS)
       )
     },
     stop("Unsupported distribution: ", dist, call. = FALSE)

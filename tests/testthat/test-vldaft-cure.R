@@ -111,20 +111,17 @@ test_that("vldaft fits a standalone cure model and predicts cure probabilities",
 
 test_that("cure convergence follows optim convergence", {
   d <- sim_cure_data(n = 80, dist = "weibull", seed = 105)
-  expect_warning(
-    fit <- vldaft(
-      Surv(time, status) ~ x1 + x2 | 1 | x1 + x2,
-      data = d,
-      dist = "weibull",
-      cure = TRUE,
-      backend = "c",
-      control = list(maxiter = 1)
-    ),
-    "optimizer did not converge"
-  )
-
-  expect_false(fit$converged)
-  expect_equal(fit$optim_convergence, 1)
+  for (backend in c("c", "rust")) {
+    expect_warning(
+      fit <- vldaft(
+        Surv(time, status) ~ x1 + x2 | 1 | x1 + x2,
+        data = d, backend = backend, control = list(maxiter = 1)
+      ),
+      "optimizer did not converge"
+    )
+    expect_false(fit$converged)
+    expect_equal(fit$optim_convergence, 1)
+  }
 })
 
 test_that("standalone cure models accept interval-censored data", {
@@ -169,16 +166,13 @@ test_that("reported cure intercept is on the raw covariate scale", {
   )
 })
 
-test_that("cure models are only implemented for the C backend", {
+test_that("out-of-range initial values cannot masquerade as a cure fit", {
   d <- sim_cure_data(n = 30, dist = "weibull", seed = 103)
-  expect_error(
-    vldaft(
-      Surv(time, status) ~ x1 + x2 | 1 | x1 + x2,
-      data = d,
-      dist = "weibull",
-      cure = TRUE,
-      backend = "rust"
-    ),
-    "currently implemented only for backend = 'c'"
-  )
+  for (backend in c("c", "rust")) {
+    expect_error(
+      vldaft(Surv(time, status) ~ 1, data = d, cure = TRUE,
+             init = c(40, 0, 0), backend = backend),
+      "out of range"
+    )
+  }
 })

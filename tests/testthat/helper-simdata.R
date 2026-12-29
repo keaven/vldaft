@@ -34,10 +34,7 @@ sim_aft_quantile <- function(p, dist = c("weibull", "logistic", "normal",
     logistic = log(p / (1 - p)),
     normal = stats::qnorm(p),
     cauchy = stats::qcauchy(p),
-    gamma = {
-      enu <- exp(dist_nu)
-      (log(stats::qgamma(p, shape = enu, scale = 1)) - dist_nu) / enu
-    }
+    gamma = log(stats::qgamma(p, shape = exp(dist_nu), scale = 1))
   )
 }
 

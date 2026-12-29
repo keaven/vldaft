@@ -24,7 +24,9 @@ vldaft(
 right, left, counting-process, or interval-censored \code{Surv()} forms.
 Left of \code{|} specifies location (mu) covariates, right specifies
 scale (gamma) covariates. If no \code{|} is present, all covariates
-enter the location model and the scale has an intercept only.}
+enter the location model and the scale has an intercept only.
+A third block specifies the cure logit, for example
+\code{Surv(time, status) ~ age | 1 | treatment}.}
 
 \item{data}{A data frame.}
 
@@ -40,20 +42,21 @@ enter the location model and the scale has an intercept only.}
 form \eqn{\mu^*} (the \eqn{\mu} that feeds into the theta polynomial
 for \eqn{\sigma}). Default \code{NULL} means all location covariates.}
 
-\item{nu}{Numeric, shape parameter for the gamma distribution (only used
-when \code{dist = "gamma"}).}
+\item{nu}{Numeric log shape for \code{dist = "gamma"}. The error is
+the log of a unit-rate gamma variable with shape \code{exp(nu)}.}
 
 \item{cure}{Logical; if \code{TRUE}, fit the Poisson-mixture cure-model
 extension with an additional cure-fraction regression block. When the
 formula contains a third \code{|}-separated block, \code{cure = TRUE}
-is implied.}
+is implied. With no third block, \code{cure = TRUE} fits a common
+cure probability.}
 
 \item{init}{Numeric vector of initial parameter values, or \code{NULL}
-for zeros.}
+for automatic initialization.}
 
 \item{control}{A list of control parameters: \code{acc} (convergence
-tolerance, default \code{1e-4}), \code{maxiter} (max Newton-Raphson
-iterations, default 50), \code{maxhalv} (max step halvings, default 20).}
+tolerance, default \code{1e-4}), \code{maxiter} (maximum iterations,
+default 50), \code{maxhalv} (Newton-Raphson only, default 20).}
 
 \item{adjust}{Logical; center covariates (default \code{TRUE}). Centering
 does not change location coefficients but does shift the interpretation
@@ -62,10 +65,15 @@ training centering constants, reports coefficients back on the raw
 covariate scale, and reuses the original training centering inside
 \code{predict()}.}
 
-\item{backend}{Character, \code{"c"} (default) or \code{"rust"}.}
+\item{backend}{Character, \code{"c"} (default) or \code{"rust"}.
+Both support ordinary AFT and Poisson-mixture cure fits for all five
+distributions, including interval censoring and delayed entry.}
 }
 \value{
-An object of class \code{"vldaft"}.
+An object of class \code{"vldaft"} including \code{backend},
+\code{converged}, coefficients and their covariance matrix. Cure fits
+also report \code{optim_convergence}, \code{optim_message} and
+\code{hessian_method}.
 }
 \description{
 Fits the Anderson (1991) AFT regression model where both location (mu) and
@@ -81,25 +89,40 @@ with
 where \eqn{\mu^{*} = \mu - \bar{\mu}}{mu* = mu - mean(mu)} is the centered
 location. Setting \eqn{\theta = 0}{theta = 0} recovers the standard linear
 location AFT model (proportional hazards under the Weibull error). The
-estimator is Newton-Raphson with modified Cholesky safeguards.
+non-cure estimator uses Newton-Raphson with modified Cholesky safeguards.
+
+For a cure fit, let \eqn{S_0(t)} denote the AFT survival function and
+\eqn{p} the cure probability, modeled with a logit link. The fitted
+survival function is
+\deqn{S(t) = \exp\{-\tau (1 - S_0(t))\}, \qquad \tau = -\log(p).}
+The selected back end evaluates the time-scale log-likelihood and analytic
+score. Both use \code{stats::optim()} with BFGS and a numerical Hessian
+from \code{stats::optimHess()} for standard errors.
 
 Coefficient names are prefixed to mark their role:
 \itemize{
 \item \code{gamma:} -- scale (dispersion) regression coefficients
 \item \code{eta:} -- location regression coefficients
+\item \code{cure:} -- cure logit regression coefficients, if fitted
 \item \code{theta1}, \code{theta2}, ... -- polynomial coupling terms
 }
 
-The returned log-likelihood is on the log-time scale (no Jacobian). To
+The non-cure log-likelihood is on the log-time scale (no Jacobian). To
 compare with \code{survival::survreg}, subtract
 \eqn{\sum_i d_i \log(t_i)}{sum_i d_i log(t_i)}; \code{logLik()} exposes this
-via its \code{jacobian} argument.
+via its \code{jacobian} argument. Cure fits already include this term.
 
 The compiled back end has a compile-time cap of \code{MAXCOV = 30}
-parameters (scale + location + theta). The R wrapper checks this before
-dispatching. The C and Rust back ends support right, left, counting-process,
-and interval-censored responses. Cure-model fits use BFGS with a numerical
-Hessian around the compiled cure likelihood/score evaluator.
+parameters (scale + location + cure + theta).
+}
+\examples{
+deaths <- survival::colon[survival::colon$etype == 2, ]
+fit <- vldaft(survival::Surv(time, status) ~ rx | 1 | rx,
+              data = deaths, backend = "rust",
+              control = list(maxiter = 200L, acc = 1e-8))
+fit$converged
+predict(fit, newdata = unique(deaths["rx"]), type = "cure")
+
 }
 \references{
 Anderson, K.M. (1991). A nonproportional hazards Weibull accelerated failure

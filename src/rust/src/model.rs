@@ -15,6 +15,17 @@ pub enum Distribution {
 }
 
 impl Distribution {
+    pub fn from_code(code: i32, nu: f64) -> Result<Self, &'static str> {
+        match code {
+            1 => Ok(Self::Weibull),
+            2 => Ok(Self::Logistic),
+            3 => Ok(Self::Normal),
+            4 => Ok(Self::Cauchy),
+            5 => Ok(Self::Gamma { _nu: nu, enu: nu.exp() }),
+            _ => Err("vldaft: unknown distribution code"),
+        }
+    }
+
     pub fn call(&self, event: i32, x: f64, f: &mut [f64; 3]) -> Result<(), i32> {
         match self {
             Distribution::Weibull        => distributions::weibull(event, x, f),
