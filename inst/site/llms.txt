@@ -17,7 +17,7 @@ safeguard, implemented in both C and Rust.
 pak::pak("keaven/vldaft")
 ```
 
-Requires R >= 3.5 and a Rust toolchain (rustc + cargo); install from
+Requires R >= 4.1 and a Rust toolchain (rustc + cargo); install from
 <https://rustup.rs>.
 
 Confidential example data are NOT shipped with this package; this
@@ -41,7 +41,7 @@ repository provides the estimator, self-contained tests, and documentation.
   coefficients, `eta:` for location (mu) coefficients, `theta1`, `theta2`,
   ... for the polynomial coupling terms.
 - The `backend` argument picks `"c"` or `"rust"` via `.Call()`.
-- Log-likelihood is returned on the log-time scale (no Jacobian). To
+- Ordinary AFT log-likelihood is returned on the log-time scale (no Jacobian). To
   match `survival::survreg`, subtract `sum(d * log(t))` or call
   `logLik(fit, jacobian = TRUE)`.
 - The packed symmetric storage for the Hessian is lower-triangle-by-rows.
@@ -65,15 +65,17 @@ Right censoring, left censoring, interval censoring, and left truncation
 - Standalone cure-model coefficients use the `cure:` prefix for the cure
   probability linear predictor; `gamlss2` families use the `nu` parameter
   block for the same logit-scale cure probability.
-- Standalone cure fitting is currently implemented for `backend = "c"`;
-  standard non-cure AFT fitting remains available through both C and Rust.
+- Both ordinary AFT and standalone cure fits support `backend = "c"`
+  (default) and `backend = "rust"`. Both cure evaluators have the same
+  15 arguments and return the time-scale log-likelihood and score.
 - Cure fits use BFGS with a compiled likelihood/score evaluator and numerical
   Hessians, unlike standard AFT fits, which use Newton-Raphson with analytic
   observed information.
 - Cure log-likelihoods are evaluated on the time scale. Compare them with
   standard AFT fits via `logLik(fit, jacobian = TRUE)`.
 - Cure likelihood changes should check `R/vldaft.R`, `R/family_aft.R`,
-  `src/vldaft_cure_eval.c`, prediction/methods, tests, and docs together.
+  `src/vldaft_cure_eval.c`, `src/rust/src/cure.rs`, prediction/methods,
+  tests, and docs together.
 
 ## Build system
 
@@ -90,7 +92,9 @@ Right censoring, left censoring, interval censoring, and left truncation
 
 - Run tests: `devtools::test()` or `testthat::test_local()`.
 - Tests here are self-contained and use simulated or publicly available data.
-- C and Rust backends agree to machine precision on shared datasets.
+- Test fixed-parameter cure scores against finite differences as well
+  as checking C/Rust agreement. Run `Rscript tools/benchmark-cure.R`
+  after installing to time the evaluator and the complete fit.
 
 ## When modifying code
 

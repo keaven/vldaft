@@ -404,8 +404,7 @@ function logPdfW(w, dist, nu) {
       return -Math.log(Math.PI) - Math.log1p(w * w);
     case "gamma": {
       const a = Math.exp(nu);
-      const u = Math.exp(a * w + nu);
-      return nu + a * (nu + w) - u - logGamma(a);
+      return a * w - Math.exp(w) - logGamma(a);
     }
     default:
       return NaN;
@@ -430,7 +429,7 @@ function logSurvW(w, dist, nu) {
     }
     case "gamma": {
       const a = Math.exp(nu);
-      const u = Math.exp(a * w + nu);
+      const u = Math.exp(w);
       const s = gammaQ(a, u);
       return Math.log(Math.max(s, TINY));
     }
@@ -454,19 +453,19 @@ function invSurv(s, dist, nu) {
       let lo = -8;
       let hi = 8;
       for (let i = 0; i < 50; i += 1) {
-        if (Math.exp(Math.exp(nu) * lo + nu) < 1e-10) break;
+        if (gammaQ(Math.exp(nu), Math.exp(lo)) > s) break;
         lo -= 1;
       }
       for (let i = 0; i < 50; i += 1) {
         const a = Math.exp(nu);
-        const u = Math.exp(a * hi + nu);
+        const u = Math.exp(hi);
         if (gammaQ(a, u) < s) break;
         hi += 1;
       }
       for (let i = 0; i < 80; i += 1) {
         const mid = 0.5 * (lo + hi);
         const a = Math.exp(nu);
-        const u = Math.exp(a * mid + nu);
+        const u = Math.exp(mid);
         const smid = gammaQ(a, u);
         if (smid > s) lo = mid; else hi = mid;
         if (Math.abs(hi - lo) < 1e-6) break;

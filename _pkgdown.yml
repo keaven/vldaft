@@ -45,6 +45,7 @@ articles:
 - title: Methodology
   navbar: ~
   contents:
+  - weibull-motivation
   - anderson1991
   - cure-mixture
 - title: Reference

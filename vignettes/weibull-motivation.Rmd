@@ -424,7 +424,8 @@ treatment-planning implications differ substantially.
 
 The `vldaft` package implements all of these in a unified framework:
 
-- `vldaft()` fits standard and VLDAFT models with C or Rust backends.
+- `vldaft()` fits ordinary AFT and Poisson-mixture cure models with
+  either the C or Rust backend.
 - `AFT_Weibull()`, `Cure_Weibull()`, etc. provide `gamlss2` families
   for flexible regression on each parameter.
 - Right, left, and interval censoring plus left truncation are supported.

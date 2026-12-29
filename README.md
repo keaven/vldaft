@@ -64,24 +64,31 @@ lr_theta <- 2 * (fit2$loglik - fit1$loglik)
 lr_theta
 pchisq(lr_theta, df = 1, lower.tail = FALSE)
 
-# Intercept-only Poisson mixture cure model
+# A common cure probability, using Rust (omit backend to use C)
 fit3 <- vldaft(
   Surv(time, status) ~ age + sex + ph.ecog,
   data  = na.omit(lung),
   dist  = "weibull",
   theta = 0,
   cure  = TRUE,
+  backend = "rust",
   control = list(maxiter = 1000L, acc = 1e-8)
 )
 
 summary(fit3)
 
-# Likelihood-ratio test for adding the cure fraction
-# Cure likelihoods are evaluated on the time scale, so compare fit1 there too.
-lr_cure <- 2 * (fit3$loglik - as.numeric(logLik(fit1, jacobian = TRUE)))
-lr_cure
-pchisq(lr_cure, df = 1, lower.tail = FALSE)
+# Compare AIC on the time scale. Cure fits already include the Jacobian.
+sapply(list(ordinary = fit1, cure = fit3), function(fit) {
+  ll <- logLik(fit, jacobian = TRUE)
+  2 * attr(ll, "df") - 2 * as.numeric(ll)
+})
 ```
+
+The ordinary Weibull model is not obtained by setting the cure probability
+to zero in this Poisson mixture. The usual one-degree-of-freedom chi-square
+test for adding a coefficient does not apply to this comparison.
+See [Poisson-mixture cure models](https://keaven.github.io/vldaft/articles/cure-mixture.html)
+for a comparison of C and Rust with treatment in the cure model.
 
 ## Features
 
@@ -94,8 +101,8 @@ pchisq(lr_cure, df = 1, lower.tail = FALSE)
   `log(sigma)` to `mu`.
 - **Scale covariates**: separate covariates for the scale (dispersion)
   model via formula syntax `Surv(...) ~ loc_vars | scale_vars`.
-- **Dual back ends**: C and Rust implementations, selectable via
-  `backend = c("c", "rust")`, including interval-censored fits.
+- **Dual back ends**: `backend = "c"` (default) or `backend = "rust"`
+  for both ordinary AFT and cure models, including interval-censored fits.
 - **`gamlss2` families**: `AFT_Weibull()`, `AFT_Logistic()`,
   `AFT_Normal()`, `AFT_Cauchy()`, `AFT_Gamma()`, plus
   `Cure_Weibull()`, `Cure_Logistic()`, `Cure_Normal()`,

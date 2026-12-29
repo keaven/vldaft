@@ -24,10 +24,9 @@ The baseline `vldaft` model is already useful for prediction because it
 directly models subject-specific survival curves. What it cannot represent
 is a **survival plateau**: long-run survival that levels off above zero.
 
-For indications with a plausible cure fraction, the package now provides
-`gamlss2` family constructors that wrap the existing accelerated failure
-time baselines in a **Poisson-mixture cure model**. The idea is to keep the
-baseline AFT machinery exactly as before, but replace the survival function
+The standalone `vldaft()` function and the `gamlss2` family constructors
+can both fit a **Poisson-mixture cure model**. It replaces the baseline
+AFT survival function
 \(S_0(t)\) with
 
 \[
@@ -39,7 +38,80 @@ p = \operatorname{logit}^{-1}(\nu).
 \]
 
 Here \(p\) is the cure probability and \(\nu\) is modeled with a standard
-logit link.
+logit link. As the baseline survival approaches zero, the fitted survival
+approaches \(p\). A plateau in the observed data alone does not establish
+that a fraction of subjects will never experience the event.
+
+## Fit a cure model in C and Rust
+
+In `survival::colon`, each participant has a recurrence record and a death
+record. We use only the death records and fit the same Weibull model twice.
+The three formula blocks specify treatment-dependent location, a common
+dispersion, and treatment-dependent cure probability. The third block
+implies `cure = TRUE`. For a common cure probability, omit that block and
+set `cure = TRUE` explicitly.
+
+```{r cure-backends}
+library(vldaft)
+library(survival)
+
+deaths <- survival::colon[survival::colon$etype == 2, ]
+model <- Surv(time, status) ~ rx | 1 | rx
+ctrl <- list(maxiter = 200L, acc = 1e-8)
+fit_c <- vldaft(model, deaths, control = ctrl)
+fit_rust <- vldaft(model, deaths, control = ctrl, backend = "rust")
+
+stopifnot(fit_c$converged, fit_rust$converged)
+groups <- unique(deaths["rx"])
+groups <- groups[order(groups$rx), , drop = FALSE]
+groups$C <- predict(fit_c, groups, type = "cure")
+groups$Rust <- predict(fit_rust, groups, type = "cure")
+knitr::kable(groups, row.names = FALSE, digits = 4,
+             col.names = c("Treatment", "C", "Rust"),
+             caption = "Estimated long-run survival probability")
+```
+
+Read each row as an estimated asymptote, not the observed proportion
+alive at the end of follow-up. The estimates depend on the assumed
+baseline and on how much follow-up is available to identify the plateau.
+
+Both backends evaluate the same time-scale log-likelihood and analytic
+score. R calls `optim(method = "BFGS")` for the fit and `optimHess()` for
+the numerical Hessian. Changing `backend` changes neither the model nor the
+optimizer. Here is how closely the estimates and standard errors agree:
+
+```{r cure-backend-agreement}
+se <- function(fit) sqrt(diag(vcov(fit)))
+differences <- c(
+  log_likelihood = abs(fit_c$loglik - fit_rust$loglik),
+  coefficients = max(abs(coef(fit_c) - coef(fit_rust))),
+  standard_errors = max(abs(se(fit_c) - se(fit_rust))),
+  cure_probabilities = max(abs(groups$C - groups$Rust))
+)
+signif(differences, 3)
+stopifnot(all(differences < 1e-5))
+```
+
+The same choice of backend applies to Weibull, logistic, normal, Cauchy
+and gamma baselines. Use `Surv(lower, upper, type = "interval2")` for
+interval censoring or `Surv(entry, time, status)` for delayed entry.
+
+### Timing the two backends
+
+These are median elapsed times per call in one local run on Apple silicon
+with R 4.6.2. Both backends used the same 1,000 simulated Weibull records
+and seven coefficients. Each of seven rounds timed 2,000 evaluations at
+fixed coefficients and 15 complete fits.
+
+| Computation | C (ms) | Rust (ms) |
+|:------------|-------:|----------:|
+| Log-likelihood and score | 0.0580 | 0.0465 |
+| Complete fit, including standard errors | 4.00 | 3.53 |
+
+The complete fit also includes shared R work, so the difference is smaller
+than for the evaluator alone. Timings depend on the hardware, model and
+data. To repeat the comparison, install the package from the checkout and
+run `Rscript tools/benchmark-cure.R` from the repository root.
 
 ## Available family constructors
 
@@ -156,7 +228,7 @@ Let \(\alpha\) be any baseline parameter block (`mu`, `sigma`, `theta1`,
   = -S_0 \frac{\partial \log S_0}{\partial \alpha},
 \]
 
-the cure-model score takes a simple form:
+the score for an exact event or right-censored observation takes the form:
 
 \[
 \frac{\partial \ell_i}{\partial \alpha}
@@ -235,10 +307,10 @@ more gives
 \[
 \frac{\partial^2 \ell_i^{(\mathrm{event})}}{\partial \nu^2}
 = -p_i(1-p_i)\left(F_0(t_i) - \frac{1}{\tau_i}\right)
-   \frac{-(1-p_i)^2}{\tau_i^2},
+   - \frac{(1-p_i)^2}{\tau_i^2},
 \]
 
-and for a censored observation,
+and for a right-censored observation,
 
 \[
 \frac{\partial^2 \ell_i^{(\mathrm{cens})}}{\partial \nu^2}
@@ -277,9 +349,9 @@ mean(status == 0)
 
 ## Demo: `gamlss2` and standalone `vldaft()`
 
-The cure families were built first at the `gamlss2` layer and then wired
-into a standalone C-backed `vldaft(cure = TRUE)` path. On the same simulated
-dataset, the two fits should achieve nearly the same objective value.
+Here we compare the `gamlss2` family with the standalone Rust fit on
+simulated data. The two optimizers should achieve nearly the same
+log-likelihood.
 
 `vldaft()` now reports the linear blocks (`mu`, `sigma`, and `cure`) back on
 the **raw covariate scale**, even when it internally centers covariates for
@@ -322,7 +394,8 @@ fit_vldaft <- vldaft(
   data = demo_dat,
   dist = "weibull",
   cure = TRUE,
-  backend = "c"
+  backend = "rust",
+  control = list(acc = 1e-9, maxiter = 200L)
 )
 
 coef(fit_vldaft)
@@ -465,8 +538,8 @@ g2(plot_df, survival ~ time, title = "Cure exponential survival curve") |>
 
 ## Notes
 
-- The cure-layer architecture is distribution-generic, but initial
-  validation focused on the Weibull / exponential cases.
+- The package tests compare C and Rust likelihoods and scores across
+  all five baselines and check the scores against finite differences.
 - In this first pass, `nu` is a **linear regression block only**. A future
   extension could let `nu` depend on low-order powers of `mu`, mirroring the
   VLDAFT coupling already used for `sigma`.
